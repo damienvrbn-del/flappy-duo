@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<title>Flappy Duo — Un pour tous</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: linear-gradient(180deg, #4ec0ca 0%, #a7e6eb 100%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    height: 100vh;
+    font-family: 'Segoe UI', Arial, sans-serif;
+    overflow: hidden;
+  }
+  #lobby {
+    background: rgba(255,255,255,0.95);
+    padding: 40px;
+    border-radius: 20px;
+    box-shadow: 0 10px 40px rgba(0,0,0,0.3);
+    text-align: center;
+  }
+  #lobby h1 {
+    color: #333;
+    margin-bottom: 20px;
+    font-size: 28px;
+  }
+  #lobby input {
+    padding: 12px 20px;
+    font-size: 16px;
+    border-radius: 10px;
+    border: 2px solid #4ec0ca;
+    margin-bottom: 15px;
+    width: 250px;
+    text-align: center;
+  }
+  #lobby button {
+    padding: 12px 30px;
+    font-size: 16px;
+    background: #FFD93D;
+    border: none;
+    border-radius: 10px;
+    cursor: pointer;
+    font-weight: bold;
+    transition: transform 0.2s;
+  }
+  #lobby button:hover { transform: scale(1.05); }
+  #status { margin-top: 15px; color: #666; font-size: 14px; }
+
+  #gameContainer { display: none; position: relative; }
+  canvas {
+    background: linear-gradient(180deg, #4ec0ca 0%, #a7e6eb 100%);
+    border: 4px solid #333;
+    border-radius: 10px;
+    box-shadow: 0 10px 40px rgba(0,0,0,0.4);
+  }
+  #hud {
+    position: absolute;
+    top: 15px;
+    left: 50%;
+    transform: translateX(-50%);
+    color: white;
+    font-size: 42px;
+    font-weight: bold;
+    text-shadow: 3px 3px 0 rgba(0,0,0,0.3);
+  }
+  #overlay {
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: rgba(0,0,0,0.7);
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    border-radius: 10px;
+    color: white;
+    text-align: center;
+  }
+  #overlay h2 { font-size: 36px; margin-bottom: 10px; }
+  #overlay p { font-size: 18px; margin-bottom: 20px; }
+  #overlay button {
+    padding: 12px 30px;
+    font-size: 16px;
+    background: #FFD93D;
+    border: none;
+    border-radius: 10px;
+    cursor: pointer;
+    font-weight: bold;
+  }
+  #playerBadges {
+    position: absolute;
+    top: 15px;
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+    padding: 0 20px;
+  }
+  .badge {
+    padding: 6px 14px;
+    border-radius: 20px;
+    color: white;
+    font-weight: bold;
+    font-size: 13px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+  }
+</style>
+</head>
+<body>
+
+<div id="lobby">
+  <h1>🐦 Flappy Duo — Un pour tous 🐦</h1>
+  <p style="margin-bottom:15px; color:#666;">Si l'un meurt, vous mourez tous les deux. Synchronisez-vous !</p>
+  <input type="text" id="roomInput" placeholder="Nom du salon (ex: bureau123)" />
+  <br>
+  <button onclick="joinRoom()">Rejoindre / Créer le salon</button>
+  <div id="status"></div>
+</div>
+
+<div id="gameContainer">
+  <div id="hud">0</div>
+  <div id="playerBadges"></div>
+  <canvas id="canvas" width="480" height="640"></canvas>
+  <div id="overlay">
+    <h2 id="overlayTitle">💀 Game Over 💀</h2>
+    <p id="overlayScore"></p>
+    <button onclick="restart()">Rejouer</button>
+  </div>
+</div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const socket = io();
+let myId = null;
+let myColor = null;
+let roomId = null;
+let gameState = { players: {}, pipes: [], score: 0 };
+let canvas, ctx;
+
+function joinRoom() {
+  const input = document.getElementById('roomInput').value.trim();
+  if (!input) {
+    document.getElementById('status').textContent = 'Entre un nom de salon !';
+    return;
+  }
+  roomId = input;
+  socket.emit('joinRoom', roomId);
+  document.getElementById('status').textContent = 'Connexion...';
+}
+
+socket.on('roomFull', () => {
+  document.getElementById('status').textContent = 'Salon complet (2 joueurs max) !';
+});
+
+socket.on('init', (data) => {
+  myId = data.playerId;
+  myColor = data.color;
+  document.getElementById('status').textContent =
+    `Connecté ! ${data.playerCount}/2 joueurs. En attente...`;
+});
+
+socket.on('playersUpdate', (data) => {
+  if (data.count < 2) {
+    document.getElementById('status').textContent = `${data.count}/2 joueurs. En attente de ton binôme...`;
+  }
+});
+
+socket.on('startGame', () => {
+  document.getElementById('lobby').style.display = 'none';
+  document.getElementById('gameContainer').style.display = 'block';
+  document.getElementById('overlay').style.display = 'none';
+  canvas = document.getElementById('canvas');
+  ctx = canvas.getContext('2d');
+  requestAnimationFrame(draw);
+});
+
+socket.on('gameState', (state) => {
+  gameState = state;
+  document.getElementById('hud').textContent = state.score;
+  updateBadges(state.players);
+});
+
+socket.on('gameOver', (data) => {
+  document.getElementById('overlayTitle').textContent = '💀 Vous êtes morts ensemble 💀';
+  document.getElementById('overlayScore').textContent = `Score final : ${data.score}`;
+  document.getElementById('overlay').style.display = 'flex';
+});
+
+socket.on('opponentLeft', () => {
+  document.getElementById('overlayTitle').textContent = '😢 Ton binôme est parti';
+  document.getElementById('overlayScore').textContent = '';
+  document.getElementById('overlay').style.display = 'flex';
+});
+
+function updateBadges(players) {
+  const container = document.getElementById('playerBadges');
+  container.innerHTML = '';
+  Object.entries(players).forEach(([id, p]) => {
+    const badge = document.createElement('div');
+    badge.className = 'badge';
+    badge.style.background = p.color;
+    badge.style.color = '#333';
+    badge.textContent = id === myId ? 'Toi' : 'Binôme';
+    container.appendChild(badge);
+  });
+}
+
+function restart() {
+  socket.emit('restart');
+}
+
+function flap() {
+  socket.emit('flap');
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.code === 'Space' || e.code === 'ArrowUp') {
+    e.preventDefault();
+    flap();
+  }
+});
+document.addEventListener('click', (e) => {
+  if (document.getElementById('gameContainer').style.display === 'block') {
+    flap();
+  }
+});
+document.addEventListener('touchstart', (e) => {
+  if (document.getElementById('gameContainer').style.display === 'block') {
+    e.preventDefault();
+    flap();
+  }
+}, { passive: false });
+
+function draw() {
+  if (!ctx) { requestAnimationFrame(draw); return; }
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  // Fond dégradé
+  const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+  grad.addColorStop(0, '#4ec0ca');
+  grad.addColorStop(1, '#a7e6eb');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Tuyaux
+  gameState.pipes.forEach((pipe) => {
+    ctx.fillStyle = '#5ec95e';
+    ctx.strokeStyle = '#3a9b3a';
+    ctx.lineWidth = 3;
+    ctx.fillRect(pipe.x, 0, 70, pipe.topHeight);
+    ctx.strokeRect(pipe.x, 0, 70, pipe.topHeight);
+    ctx.fillRect(pipe.x, pipe.bottomY, 70, canvas.height - pipe.bottomY);
+    ctx.strokeRect(pipe.x, pipe.bottomY, 70, canvas.height - pipe.bottomY);
+  });
+
+  // Oiseaux
+  Object.entries(gameState.players || {}).forEach(([id, p]) => {
+    ctx.save();
+    ctx.translate(80 + 14, p.y + 14);
+    const angle = Math.min(Math.max(p.velocity * 0.05, -0.5), 0.8);
+    ctx.rotate(angle);
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(0, 0, 14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#333';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    // Oeil
+    ctx.fillStyle = 'white';
+    ctx.beginPath();
+    ctx.arc(5, -4, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'black';
+    ctx.beginPath();
+    ctx.arc(6, -4, 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    if (id === myId) {
+      ctx.fillStyle = 'rgba(255,255,255,0.6)';
+      ctx.font = 'bold 10px Arial';
+      ctx.textAlign = 'center';
+      ctx.fillText('TOI', 80 + 14, p.y - 5);
+    }
+  });
+
+  requestAnimationFrame(draw);
+}
+</script>
+</body>
+</html>
